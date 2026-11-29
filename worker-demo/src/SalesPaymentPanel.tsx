@@ -57,6 +57,9 @@ export default function SalesPaymentPanel({source,locked,stale,onClose,onSave}:P
     <p>Rekening terpilih: {bank?.name??'belum dipilih'}</p><label>Nomor referensi<input aria-label="Referensi pembayaran pelanggan" value={reference} maxLength={100} onChange={e=>setReference(e.target.value)}/></label><label>Catatan pembayaran<input aria-label="Catatan pembayaran pelanggan" value={notes} maxLength={2000} onChange={e=>setNotes(e.target.value)}/></label>
    </>}
    <label>{reverse?'Alasan koreksi':'Catatan pemeriksaan'}<input aria-label="Alasan tindakan pembayaran" value={reason} maxLength={1000} onChange={e=>setReason(e.target.value)}/></label>
+   {!reverse&&bank&&exact&&validAmount?<section className="cproc-review" aria-label="Tujuan pembayaran">
+    <p>Terima <strong>{money(exact)}</strong> dari <strong>{source.customer_name}</strong> untuk invoice <strong>{source.number}</strong> ke <strong>{bank.name}</strong>.{reference.trim()&&` Referensi ${reference.trim()}.`}</p>
+   </section>:null}
    <label className="cproc-check"><input type="checkbox" aria-label="Pembayaran pelanggan sudah diperiksa" checked={review} onChange={e=>{e.stopPropagation();setReview(e.target.checked)}}/>{reverse?'Pembayaran dan alasan pembatalan sudah saya periksa.':'Invoice, nominal, rekening, dan waktu pembayaran sudah saya periksa.'}</label>
    <button className="primary-btn" disabled={!valid}>{reverse?'Batalkan pembayaran tercatat':'Catat pembayaran pelanggan'}</button>
   </fieldset></form>:null}

@@ -140,13 +140,18 @@ function Workspace({view,initialSaleId,focus}:{view:View;initialSaleId:string|nu
   ...(nonzero(d.returned_qty)?[{key:'RETURNS',message:`Retur ${d.number} masih aktif. Buka daftar retur lalu batalkan retur yang tercatat; periksa pemakaian barang atau refund yang menghalanginya.`,buttonLabel:`Buka retur ${d.number}`,onOpen:canReturn?()=>setReturns({source:d,key:crypto.randomUUID()}):undefined,disabled:actionLocked}]:[]),
  ]:[]
  const write=(action:'POST'|'CANCEL'|'SALE_REVERSE')=>{if(d?.review_token&&!actionLocked&&reviewed&&reason.trim().length>=5&&(action!=='SALE_REVERSE'||!deleteSteps.length))void run(action,{document:{sale_id:d.id,review_token:d.review_token,change_reason:reason.trim()},expected_version:d.row_version},null,handlers)}
+ const readSelection=(query:typeof requested.current)=>{
+  setCash(current=>current?.source.id===query.sale_id?current:null)
+  requested.current=query
+  void load()
+ }
  const openInvoice=(id:string)=>{
   confirmedReturn.current=null
   invoiceFocusTarget.current=id
-  requested.current.sale_id=id
-  void load()
+  readSelection({...requested.current,sale_id:id})
  }
- const browse=()=>{setQ('');setStatus('');requested.current={q:'',status:'',offset:0,sale_id:null};void load()}
+ const browse=()=>{setQ('');setStatus('');readSelection({q:'',status:'',offset:0,sale_id:null})}
+ const openPage=(offset:number)=>readSelection({...requested.current,offset,sale_id:null})
  return <section className="cproc csales">
   <header className="panel cproc-heading"><div><div className="eyebrow">PENJUALAN</div><h1>{title}</h1><p>{view==='sales-payments'?'Pilih invoice untuk mencatat atau memeriksa pembayaran pelanggan.':view==='sales-returns'?'Pilih invoice asal untuk mencatat barang kembali dan nilai retur.':'Periksa invoice, barang yang dipesan, retur, dan sisa pembayaran.'}</p></div><button disabled={busy||mutation.busy} onClick={()=>void load()}>Muat ulang invoice</button></header>
   {canCreate?<button className="primary-btn" disabled={locked||!!draft||!!cash||!!returns||!!chain||!!credit||!!credit} onClick={()=>setDraft({initial:null,key:crypto.randomUUID()})}>Buat invoice</button>:null}
@@ -157,13 +162,13 @@ function Workspace({view,initialSaleId,focus}:{view:View;initialSaleId:string|nu
   {returns?<SalesReturnPanel key={returns.key} headingRef={returnHeading} source={returns.source} locked={locked} stale={returnStale} inputs={returnInputs} readFence={mutation} correctedFocus={returnTarget?.sale_id===returns.source.id?returnTarget:null} onInvalid={invalidReturn} settlement={{pendingEnvelope:Boolean(mutation.pending)||mutation.externalMutationBlocked||mutation.corruptedEnvelope,onInvalid:invalidSettlement,onIntent:payload=>{if(!locked&&!returnStale&&payload.document.sale_id===returns.source.id&&payload.expected_version===returns.source.row_version&&payload.document.review_token===returns.source.review_token)void run('RETURN_SETTLEMENT',payload,null,handlers)}}} onClose={()=>{setReturns(null);invoiceHeading.current?.focus()}} onSave={(action,document,version)=>{if(!locked&&!returnStale)void run(action,{document,expected_version:version},null,handlers)}}/>:null}
   {chain?<SalesChainReversalPanel key={chain.key} source={chain.source} locked={locked} stale={chainStale} readFence={mutation} onInvalid={invalidReturn} onClose={()=>setChain(null)} onSave={(document,version)=>{if(!locked&&!chainStale)void run('SALE_CHAIN_REVERSE',{document,expected_version:version},null,handlers)}}/>:null}
   {credit?<CustomerCreditPanel key={credit.key} source={d?.id===credit.source.id?d:credit.source} locked={locked} stale={!d||d.id!==credit.source.id||mutation.workspaceStale} pendingEnvelope={Boolean(mutation.pending)||mutation.externalMutationBlocked||mutation.corruptedEnvelope} readFence={mutation} onInvalid={invalidReturn} onClose={()=>setCredit(null)} onIntent={payload=>{if(!locked&&d?.id===credit.source.id&&payload.review.selection.source_sale_id===d.id&&payload.review.expected_versions[d.id]===d.row_version)void run(`CREDIT_${payload.document.action}`,payload as unknown as Json,null,handlers)}}/>:null}
-  <RecordTools title="invoice" busy={busy||mutation.busy} order={listOrder} onOrder={setListOrder} onBrowse={browse} submitLabel="Cari invoice" onSubmit={e=>{e.preventDefault();requested.current={q:q.trim(),status,offset:0,sale_id:null};void load()}}
+  <RecordTools title="invoice" busy={busy||mutation.busy} order={listOrder} onOrder={setListOrder} onBrowse={browse} submitLabel="Cari invoice" onSubmit={e=>{e.preventDefault();readSelection({q:q.trim(),status,offset:0,sale_id:null})}}
    search={<label>Cari nomor invoice atau pelanggan<input aria-label="Cari invoice" value={q} maxLength={120} onChange={e=>setQ(e.target.value)}/></label>}
    filters={<label>Status invoice<select value={status} aria-label="Status invoice" onChange={e=>setStatus(e.target.value)}><option value="">Semua status</option>{salesStatuses.map(s=><option key={s} value={s}>{labels[s]}</option>)}</select></label>}/>
   <div className="cproc-layout"><section className="panel" aria-label="Daftar invoice"><h2>Daftar invoice</h2>
    {visible?.page.rows.length===0?<p>Belum ada invoice sesuai pencarian.</p>:null}
    {orderRecordPage(visible?.page.rows,listOrder,r=>`${r.number} ${r.customer_name}`).map(r=><button className="cproc-receipt" key={r.id} aria-pressed={r.id===d?.id} disabled={busy||mutation.busy} onClick={()=>openInvoice(r.id)}><span><strong>{r.number}</strong><small>{r.customer_name} · {numberText(r.qty_pcs)} PCS</small><small>{formatCp6WibDateTime(r.physical_at)}</small></span><span><small>{labels[r.status]}</small>{r.financial?<strong>{money(r.financial.net_total)}</strong>:null}</span></button>)}
-   {visible?<div className="cproc-pagination"><span>Total {visible.page.total}</span><button disabled={busy||mutation.busy||visible.page.offset===0} onClick={()=>{requested.current.offset=Math.max(0,visible.page.offset-25);void load()}}>Invoice sebelumnya</button><button disabled={busy||mutation.busy||visible.page.next_offset===null} onClick={()=>{requested.current.offset=visible.page.next_offset??0;void load()}}>Invoice berikutnya</button></div>:null}
+   {visible?<div className="cproc-pagination"><span>Total {visible.page.total}</span><button disabled={busy||mutation.busy||visible.page.offset===0} onClick={()=>openPage(Math.max(0,visible.page.offset-25))}>Invoice sebelumnya</button><button disabled={busy||mutation.busy||visible.page.next_offset===null} onClick={()=>openPage(visible.page.next_offset??0)}>Invoice berikutnya</button></div>:null}
   </section><aside className="panel" aria-label="Rincian invoice">{d?<>
    <div className="eyebrow">{labels[d.status]}</div><h2 ref={invoiceHeading} tabIndex={-1}>{d.number}</h2><p>{d.customer_name} · {d.location_name??'Lokasi belum tercatat'}</p><p>{formatCp6WibDateTime(d.physical_at)}{d.due_date?` · jatuh tempo ${d.due_date}`:''}</p>
    {canReturn&&['POSTED','PARTIAL_PAID','PAID'].includes(d.status)?<button type="button" className={view==='sales-returns'?'primary-btn':undefined} disabled={actionLocked} onClick={()=>setReturns({source:d,key:crypto.randomUUID()})}>Retur fisik invoice</button>:null}
