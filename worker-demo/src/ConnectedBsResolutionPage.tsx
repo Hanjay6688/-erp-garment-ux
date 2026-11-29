@@ -10,7 +10,7 @@ import { useAuth } from './auth/AuthProvider'
 import { isConnectedRuntime } from './config/runtime'
 import { SENSITIVE_ACTION_PERMISSION, hasPermission } from './auth/accessCatalog'
 import {
-  bsPatternLabel, exactReworkCompletion, parseBsMoney, parseBsResolutionWorkspace,
+  bsPatternLabel, exactReworkCompletion, laundryDamageOptions, parseBsMoney, parseBsResolutionWorkspace,
   type BsResolutionAction, type BsResolutionRow, type BsResolutionWorkspace,
   type BsWorkspaceFilter, type BsWorkspaceKind, type ReworkOrder,
 } from './bsResolutionModel'
@@ -115,46 +115,44 @@ const CLAIM_SOURCE_SEARCH_FROM = 20
 function CreateClaim({ workspace, canSubmit, onClose, onAction, feedback }: {
   workspace: BsResolutionWorkspace; canSubmit: boolean; onClose: () => void; onAction: RunAction; feedback: ReactNode
 }) {
+  const damageSources = useMemo(() => laundryDamageOptions(workspace.lookups), [workspace.lookups])
   const initialDelivery = workspace.lookups.laundry_sources.find((item) => item.qty_claimable_pcs > 0)
-  const [sourceId, setSourceId] = useState(initialDelivery?.id ?? '')
+  const [sourceId, setSourceId] = useState(initialDelivery?.id ?? damageSources[0]?.id ?? '')
   const [number, setNumber] = useState('')
-  const [claimType, setClaimType] = useState<ClaimType>('STUCK')
+  const [claimType, setClaimType] = useState<ClaimType>(initialDelivery ? 'STUCK' : 'DAMAGE')
   const [quantity, setQuantity] = useState('')
   const [compensation, setCompensation] = useState('0')
   const [openedAt, setOpenedAt] = useState(nowInput)
   const [reason, setReason] = useState('')
   const [sourceQuery, setSourceQuery] = useState('')
   const deliverySources = workspace.lookups.laundry_sources.filter((item) => item.qty_claimable_pcs > 0)
-  const receiptSources = workspace.lookups.laundry_receipt_sources
   const deliverySource = deliverySources.find((item) => item.id === sourceId)
-  const receiptSource = receiptSources.find((item) => item.id === sourceId)
+  const damageSource = damageSources.find((item) => item.id === sourceId)
   // CP6-04: every claimable source is listed (the server no longer cuts the list); a long list gets a search box.
   const typeSources: { id: string; text: string }[] = claimType === 'DAMAGE'
-    ? receiptSources.map((item) => ({ id: item.id, text: `${item.number} ${item.delivery_number} ${item.vendor_name} ${item.po_number}` }))
+    ? damageSources.map((item) => ({ id: item.id, text: item.label }))
     : deliverySources.map((item) => ({ id: item.id, text: `${item.number} ${item.vendor_name} ${item.po_number}` }))
   const searchable = typeSources.length > CLAIM_SOURCE_SEARCH_FROM
   const needle = sourceQuery.trim().toLowerCase()
   const shownIds = new Set(typeSources.filter((item) => !searchable || !needle || item.id === sourceId
     || item.text.toLowerCase().includes(needle)).map((item) => item.id))
-  const source = claimType === 'DAMAGE' ? receiptSource : deliverySource
-  const maxQuantity = claimType === 'DAMAGE'
-    ? receiptSource?.qty_claimable_pcs ?? 0
-    : deliverySource?.qty_claimable_pcs ?? 0
+  const source = claimType === 'DAMAGE' ? damageSource : deliverySource
+  const maxQuantity = source?.qty_claimable_pcs ?? 0
   const compensationAmount = parseBsMoney(compensation)
   const valid = Boolean(source && number.trim() && qty(quantity) > 0 && qty(quantity) <= maxQuantity && validTime(openedAt) && reason.trim().length >= 4 && compensationAmount !== null)
   return <div className="cbsr-modal-layer" role="presentation"><section role="dialog" aria-modal="true" aria-labelledby="new-claim-title">
-    <header><div><span>LAUNDRY EXCEPTION</span><h2 id="new-claim-title">Buat claim Laundry</h2><p>Stuck/Missing mengikuti surat kirim; Damage wajib mengikuti baris penerimaan BS. Vendor dan PO tidak diketik ulang.</p></div><button aria-label="Tutup" onClick={onClose}><X/></button></header>
+    <header><div><span>LAUNDRY EXCEPTION</span><h2 id="new-claim-title">Buat claim Laundry</h2><p>Untuk barang tertahan atau hilang, pilih surat kirim. Untuk kerusakan, pilih BS saat penerimaan atau kasus QC akhir.</p></div><button aria-label="Tutup" onClick={onClose}><X/></button></header>
     {feedback}
     <div className="cbsr-form-grid">
-      {searchable ? <label className="wide"><span>CARI SUMBER · {shownIds.size} DARI {typeSources.length}</span><input type="search" aria-label="Cari sumber claim" value={sourceQuery} onChange={(event) => setSourceQuery(event.target.value)} placeholder="Nomor surat kirim/penerimaan, vendor, atau PO"/></label> : null}
-      <label className="wide"><span>{claimType === 'DAMAGE' ? 'BARIS PENERIMAAN BS' : 'SURAT KIRIM'}</span><select value={sourceId} onChange={(event) => { setSourceId(event.target.value); setQuantity('') }}><option value="">Pilih sumber…</option>{claimType === 'DAMAGE' ? receiptSources.filter((item) => shownIds.has(item.id)).map((item) => <option value={item.id} key={item.id}>{item.number} · {item.delivery_number} · {item.vendor_name} · {item.qty_claimable_pcs}/{item.qty_bs_laundry} pcs bisa diclaim</option>) : deliverySources.filter((item) => shownIds.has(item.id)).map((item) => <option value={item.id} key={item.id}>{item.number} · {item.vendor_name} · {item.po_number} · {item.qty_claimable_pcs} pcs outstanding</option>)}</select>{(claimType === 'DAMAGE' ? receiptSources : deliverySources).length === 0 ? <small className="cbsr-field-warning">Belum ada sumber fisik yang masih memiliki kapasitas claim jenis ini.</small> : null}</label>
+      {searchable ? <label className="wide"><span>CARI SUMBER · {shownIds.size} DARI {typeSources.length}</span><input type="search" aria-label="Cari sumber claim" value={sourceQuery} onChange={(event) => setSourceQuery(event.target.value)} placeholder="Nomor kiriman, penerimaan, BS, QC, SKU, vendor, atau PO"/></label> : null}
+      <label className="wide"><span>{claimType === 'DAMAGE' ? 'SUMBER KERUSAKAN' : 'SURAT KIRIM'}</span><select value={sourceId} onChange={(event) => { setSourceId(event.target.value); setQuantity('') }}><option value="">Pilih sumber…</option>{claimType === 'DAMAGE' ? damageSources.filter((item) => shownIds.has(item.id)).map((item) => <option value={item.id} key={item.id}>{item.label}</option>) : deliverySources.filter((item) => shownIds.has(item.id)).map((item) => <option value={item.id} key={item.id}>{item.number} · {item.vendor_name} · {item.po_number} · {item.qty_claimable_pcs} pcs outstanding</option>)}</select>{(claimType === 'DAMAGE' ? damageSources : deliverySources).length === 0 ? <small className="cbsr-field-warning">Belum ada sumber fisik yang masih memiliki kapasitas claim jenis ini.</small> : null}</label>
       <label><span>NOMOR CLAIM</span><input value={number} onChange={(event) => setNumber(event.target.value)} placeholder="CLM-LDR-…"/></label>
       <label><span>JENIS</span><select value={claimType} onChange={(event) => {
         const next = event.target.value as ClaimType
         setClaimType(next); setQuantity(''); setSourceQuery('')
         setSourceId(next === 'DAMAGE'
-          ? workspace.lookups.laundry_receipt_sources[0]?.id ?? ''
-          : workspace.lookups.laundry_sources.find((item) => item.qty_claimable_pcs > 0)?.id ?? '')
+          ? damageSources[0]?.id ?? ''
+          : deliverySources[0]?.id ?? '')
       }}><option>STUCK</option><option>MISSING</option><option>DAMAGE</option></select></label>
       <label><span>QTY CLAIM · MAKS {maxQuantity}</span><input inputMode="numeric" aria-invalid={parseQuantityInput(quantity) === null} value={quantity} onChange={(event) => setQuantity(event.target.value)}/></label>
       <label><span>NILAI KOMPENSASI</span><input inputMode="decimal" value={compensation} onChange={(event) => setCompensation(event.target.value)} aria-invalid={compensationAmount === null}/>{compensationAmount === null ? <small className="cbsr-field-warning">Masukkan nominal 0–999.999.999 dengan maksimal 2 angka desimal.</small> : null}</label>
@@ -165,8 +163,10 @@ function CreateClaim({ workspace, canSubmit, onClose, onAction, feedback }: {
       if (!source || compensationAmount === null) return
       const ok = await onAction('SAVE_CLAIM', {
         action: 'SAVE', claim_number: number.trim(), vendor_id: source.vendor_id,
-        delivery_id: claimType === 'DAMAGE' ? receiptSource?.delivery_id : deliverySource?.id,
-        receipt_line_id: claimType === 'DAMAGE' ? receiptSource?.id : null,
+        delivery_id: claimType === 'DAMAGE' ? damageSource?.delivery_id : deliverySource?.id,
+        receipt_line_id: claimType === 'DAMAGE' ? damageSource?.receipt_line_id : null,
+        ...(claimType === 'DAMAGE' && damageSource?.source_qc_bs_case_id
+          ? { source_qc_bs_case_id: damageSource.source_qc_bs_case_id } : {}),
         qty_claimed: qty(quantity), claim_type: claimType, compensation_amount: compensationAmount,
         opened_at: toIso(openedAt), notes: reason.trim(), change_reason: reason.trim(),
       }, null)
@@ -288,6 +288,7 @@ function BsActionPanel({ row, workspace, canCreate, canPost, canReverse, ownerAd
   const nativeLineageMissing = !row.po_id || !row.product_id
   const settledClaims = workspace.lookups.settled_claims.filter((item) => Boolean(
     row.responsible_vendor_id && item.vendor_id === row.responsible_vendor_id
+    && (!item.source_qc_bs_case_id || item.source_qc_bs_case_id === row.id)
     && (!row.laundry_receipt_line_id
       || item.receipt_line_id === row.laundry_receipt_line_id
       || Boolean(row.laundry_delivery_id && item.delivery_id === row.laundry_delivery_id))
@@ -498,7 +499,8 @@ function BsWorkspace({ initialDocument }: { initialDocument: TransactionDocument
   const selected = rows.find((row) => row.case_key === selectedKey) ?? rows[0]
   const activeQty = rows.reduce((sum, row) => sum + row.available_qty + row.active_rework_qty, 0)
   const hasClaimSource = Boolean(workspace && (
-    workspace.lookups.laundry_sources.length > 0 || workspace.lookups.laundry_receipt_sources.length > 0
+    workspace.lookups.laundry_sources.some((row) => row.qty_claimable_pcs > 0)
+    || workspace.lookups.laundry_receipt_sources.length > 0 || workspace.lookups.laundry_qc_damage_sources.length > 0
   ))
   const canPageBack = offset > 0
   const canPageForward = Boolean(workspace && offset + workspace.rows.length < workspace.total)

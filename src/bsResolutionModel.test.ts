@@ -49,6 +49,14 @@ describe('CP5 authoritative response boundary', () => {
     expect(workspace.rows[0].accessory_bom?.items.map((item) => item.code)).toEqual(['KANCING', 'LABEL'])
   })
 
+  it('menerima respons lama dan menolak jumlah sisa QC melebihi BS', () => {
+    const previous = baseResponse()
+    expect(parseBsResolutionWorkspace(previous).lookups.laundry_qc_damage_sources).toEqual([])
+    const lookups = { ...previous.lookups, laundry_qc_damage_sources: [{ qty_bs_qc: 1, qty_claimable_pcs: 2 }] }
+    expect(() => parseBsResolutionWorkspace({ ...previous, lookups })).toThrow('Sisa klaim melebihi jumlah BS')
+    expect(() => parseBsResolutionWorkspace({ ...previous, lookups: { ...previous.lookups, laundry_qc_damage_sources: null } })).toThrow('Daftar kerusakan QC')
+  })
+
   it('preserves the immutable selected-accessory decision on a rework order', () => {
     const response = baseResponse()
     response.rows[0].rework_orders = [{

@@ -302,6 +302,94 @@ describe('CP5 connected BS Resolution DOM boundary', () => {
     expect(workspaceCalls).toBe(2)
   })
 
+  it.each(['QC akhir', 'BS saat terima'])('menyimpan klaim %s dengan sumber dan batas yang tepat', async (kind) => {
+    const sample = workspace(null, false)
+    const qc = {
+      bs_case_id: 'case-one', bs_number: 'BS-01', inspection_number: 'QC-101', sku: '93001',
+      receipt_line_id: 'receipt-line-1', receipt_number: 'LRC-1', delivery_id: 'delivery-1',
+      vendor_id: 'vendor-1', vendor_name: 'Laundry A', po_number: 'PO-1', qty_bs_qc: 2, qty_claimable_pcs: 1,
+    }
+    const fromQc = kind === 'QC akhir'
+    const lookups = {
+      ...sample.lookups, laundry_sources: [],
+      laundry_receipt_sources: fromQc ? [] : sample.lookups.laundry_receipt_sources,
+      laundry_qc_damage_sources: [qc, {
+        ...qc, bs_case_id: 'case-two', bs_number: 'BS-02', inspection_number: 'QC-102', qty_claimable_pcs: 2,
+      }],
+    }
+    const rpc = vi.fn(async (name: string, _args: Record<string, unknown>) => {
+      if (name === 'erp_list_patterns_v1') return { data: patterns, error: null }
+      if (name === 'erp_get_bs_resolution_workspace_v1') return { data: { ...sample, lookups }, error: null }
+      if (name === 'erp_save_bs_resolution_action_v1') return { data: { ok: true }, error: null }
+      throw new Error(`Unexpected RPC ${name}`)
+    })
+    mockedClient.current = { rpc }
+    authState.current = identity(['production.bs_rework.view', 'production.bs_rework.create', 'master.pattern.view'])
+    await renderPage()
+    const openClaim = [...container.querySelectorAll('button')].find((button) => button.textContent?.includes('Claim Laundry'))!
+    expect(openClaim.disabled).toBe(false)
+    await act(async () => { openClaim.click() })
+    const form = container.querySelector<HTMLElement>('[role="dialog"]')!
+    const [source, claimType] = form.querySelectorAll<HTMLSelectElement>('select')
+    const [claimNumber, quantity] = form.querySelectorAll<HTMLInputElement>('input')
+    expect(claimType!.value).toBe('DAMAGE')
+    expect(source!.selectedOptions[0]?.text).toContain(fromQc ? 'BS-01' : 'BS saat terima')
+    if (fromQc) {
+      expect(form.textContent).toContain('QTY CLAIM · MAKS 1')
+      await act(async () => { setControlValue(quantity!, '2') })
+      expect(quantity!.value).toBe('1')
+      const otherCase = [...source!.options].find((option) => option.text.includes('QC-102'))!
+      expect(otherCase.text).toContain('93001')
+      await act(async () => { setControlValue(source!, otherCase.value) })
+      expect(quantity!.value).toBe('')
+    }
+    expect(form.textContent).toContain('QTY CLAIM · MAKS 2')
+    await act(async () => {
+      setControlValue(claimNumber!, 'CLM-02')
+      setControlValue(quantity!, '2')
+      setControlValue(form.querySelector('textarea')!, 'Dua potong rusak dikonfirmasi laundry')
+    })
+    const save = [...form.querySelectorAll('button')].find((button) => button.textContent?.includes('Simpan claim'))!
+    expect(save.disabled).toBe(false)
+    await act(async () => { save.click() })
+    const calls = rpc.mock.calls.filter(([name]) => name === 'erp_save_bs_resolution_action_v1')
+    expect(calls).toHaveLength(1)
+    expect(calls[0]![1]).toMatchObject({
+      p_action: 'SAVE_CLAIM',
+      p_payload: { claim_type: 'DAMAGE', vendor_id: 'vendor-1', delivery_id: 'delivery-1', receipt_line_id: 'receipt-line-1', qty_claimed: 2 },
+    })
+    const payload = calls[0]![1].p_payload
+    if (fromQc) expect(payload).toHaveProperty('source_qc_bs_case_id', 'case-two')
+    else expect(payload).not.toHaveProperty('source_qc_bs_case_id')
+  })
+
+  it('hanya menampilkan kompensasi QC untuk kasus BS yang dipilih', async () => {
+    const sample = workspace()
+    const allocation = {
+      id: 'claim-one', number: 'CLM-1', vendor_id: 'vendor-1', vendor_name: 'Laundry A',
+      delivery_id: 'delivery-1', receipt_line_id: 'receipt-line-1', source_qc_bs_case_id: 'case-1',
+      qty_claimed: 2, available_qty: 2, compensation_amount: 2000000, available_amount: 2000000,
+    }
+    const data = {
+      ...sample,
+      rows: sample.rows.map((row) => ({ ...row, cause_source: 'LAUNDRY', responsible_vendor_id: 'vendor-1',
+        laundry_delivery_id: 'delivery-1', laundry_receipt_line_id: 'receipt-line-1' })),
+      lookups: { ...sample.lookups, settled_claims: [allocation,
+        { ...allocation, id: 'claim-two', number: 'CLM-2', source_qc_bs_case_id: 'case-2' }] },
+    }
+    mockedClient.current = { rpc: vi.fn(async (name: string) => {
+      if (name === 'erp_list_patterns_v1') return { data: patterns, error: null }
+      if (name === 'erp_get_bs_resolution_workspace_v1') return { data, error: null }
+      throw new Error(`Unexpected RPC ${name}`)
+    }) }
+    authState.current = identity(['production.bs_rework.view', 'production.bs_rework.post', 'master.pattern.view'])
+    await renderPage()
+    const compensation = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Kompensasi')!
+    await act(async () => { compensation.click() })
+    const claimSelect = [...container.querySelectorAll('select')].find((control) => control.textContent?.includes('Pilih claim'))!
+    expect([...claimSelect.options].map((option) => option.value)).toEqual(['', 'claim-one'])
+  })
+
   it('retires a committed claim form permanently when its authoritative refetch fails', async () => {
     let workspaceCalls = 0
     const rpc = vi.fn(async (name: string) => {

@@ -20,9 +20,15 @@ export type LaundryReceiptSourceLookup = {
   po_number: string; physical_at: string; qty_bs_laundry: number
   qty_claimable_pcs: number
 }
+type LaundryQcDamageSource = {
+  bs_case_id: string; bs_number: string; inspection_number: string; receipt_line_id: string
+  receipt_number: string; delivery_id: string; vendor_id: string; vendor_name: string
+  po_number: string; sku: string; qty_bs_qc: number; qty_claimable_pcs: number
+}
 export type SettledClaimLookup = {
   id: string; number: string; vendor_id: string; vendor_name: string
   delivery_id: string; receipt_line_id: string | null; qty_claimed: number
+  source_qc_bs_case_id: string | null
   compensation_amount: number; available_qty: number; available_amount: number
 }
 export type BsCaseComponent = {
@@ -111,6 +117,7 @@ export type BsResolutionWorkspace = {
     work_components: BsLookup[]; products: BsProductLookup[]
     laundry_sources: LaundrySourceLookup[]
     laundry_receipt_sources: LaundryReceiptSourceLookup[]
+    laundry_qc_damage_sources: LaundryQcDamageSource[]
     settled_claims: SettledClaimLookup[]
   }
   rows: BsResolutionRow[]
@@ -375,6 +382,36 @@ function parseRow(value: unknown): BsResolutionRow {
   }
 }
 
+function parseLaundryQcDamageSource(value: unknown): LaundryQcDamageSource {
+  const row = record(value, 'Sumber kerusakan QC')
+  const total = integer(row.qty_bs_qc, 'Jumlah BS dari QC', 1)
+  const remaining = integer(row.qty_claimable_pcs, 'Sisa klaim QC', 1)
+  if (remaining > total) throw new Error('Sisa klaim melebihi jumlah BS dari QC.')
+  return {
+    bs_case_id: text(row.bs_case_id, 'ID kasus BS'), bs_number: text(row.bs_number, 'Nomor BS'),
+    inspection_number: text(row.inspection_number, 'Nomor QC'), sku: text(row.sku, 'SKU QC'),
+    receipt_line_id: text(row.receipt_line_id, 'Baris penerimaan QC'), receipt_number: text(row.receipt_number, 'Nomor penerimaan'),
+    delivery_id: text(row.delivery_id, 'ID kiriman QC'), vendor_id: text(row.vendor_id, 'ID vendor QC'),
+    vendor_name: text(row.vendor_name, 'Nama vendor QC'), po_number: text(row.po_number, 'PO QC'),
+    qty_bs_qc: total, qty_claimable_pcs: remaining,
+  }
+}
+
+export function laundryDamageOptions(lookups: BsResolutionWorkspace['lookups']) {
+  return [
+    ...lookups.laundry_receipt_sources.map((row) => ({
+      id: row.id, receipt_line_id: row.id, source_qc_bs_case_id: null,
+      delivery_id: row.delivery_id, vendor_id: row.vendor_id, qty_claimable_pcs: row.qty_claimable_pcs,
+      label: `BS saat terima · ${row.number} · ${row.delivery_number} · ${row.vendor_name} · ${row.po_number} · sisa ${row.qty_claimable_pcs}/${row.qty_bs_laundry} pcs`,
+    })),
+    ...lookups.laundry_qc_damage_sources.map((row) => ({
+      id: `qc:${row.bs_case_id}`, receipt_line_id: row.receipt_line_id, source_qc_bs_case_id: row.bs_case_id,
+      delivery_id: row.delivery_id, vendor_id: row.vendor_id, qty_claimable_pcs: row.qty_claimable_pcs,
+      label: `QC akhir · ${row.bs_number} · ${row.inspection_number} · ${row.sku} · ${row.receipt_number} · ${row.vendor_name} · ${row.po_number} · sisa ${row.qty_claimable_pcs}/${row.qty_bs_qc} pcs`,
+    })),
+  ]
+}
+
 export function parseBsResolutionWorkspace(value: unknown): BsResolutionWorkspace {
   const raw = record(value, 'Respons CP5')
   const filter = text(raw.filter, 'Filter CP5')
@@ -406,10 +443,13 @@ export function parseBsResolutionWorkspace(value: unknown): BsResolutionWorkspac
         physical_at: text(itemRaw.physical_at, 'Waktu penerimaan Laundry'), qty_bs_laundry: integer(itemRaw.qty_bs_laundry, 'Qty BS penerimaan Laundry', 1),
         qty_claimable_pcs: integer(itemRaw.qty_claimable_pcs, 'Sisa claim kerusakan', 1),
       } }),
+      laundry_qc_damage_sources: lookups.laundry_qc_damage_sources === undefined ? []
+        : list(lookups.laundry_qc_damage_sources, 'Daftar kerusakan QC').map(parseLaundryQcDamageSource),
       settled_claims: list(lookups.settled_claims, 'Lookup claim settled').map((item) => { const itemRaw = record(item, 'Claim settled'); return {
         id: text(itemRaw.id, 'ID claim settled'), number: text(itemRaw.number, 'Nomor claim settled'),
         vendor_id: text(itemRaw.vendor_id, 'Vendor claim settled'), vendor_name: text(itemRaw.vendor_name, 'Nama vendor claim settled'),
         delivery_id: text(itemRaw.delivery_id, 'Kiriman claim settled'), receipt_line_id: nullableText(itemRaw.receipt_line_id),
+        source_qc_bs_case_id: nullableText(itemRaw.source_qc_bs_case_id),
         qty_claimed: integer(itemRaw.qty_claimed, 'Qty claim settled', 1), compensation_amount: number(itemRaw.compensation_amount, 'Nilai claim settled'),
         available_qty: integer(itemRaw.available_qty, 'Sisa qty claim settled', 1), available_amount: number(itemRaw.available_amount, 'Sisa nilai claim settled', Number.EPSILON),
       } }),
