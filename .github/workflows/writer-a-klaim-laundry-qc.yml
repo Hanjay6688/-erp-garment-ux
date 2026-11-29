@@ -1,0 +1,30 @@
+name: "Writer A · Klaim laundry dari QC"
+on:
+  push:
+    branches: ["writer-a/enteng-uji-aturan-bisnis-20261127"]
+    paths:
+      - "ops/enteng-uji/klaim-laundry-qc/**"
+      - ".github/workflows/writer-a-klaim-laundry-qc.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  dua-koneksi:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          sparse-checkout: ops/enteng-uji/klaim-laundry-qc
+      - name: Jalankan dua koneksi pada PostgreSQL lokal
+        run: |
+          set -eu
+          docker run -d --rm --name qc-postgres -p 127.0.0.1:54329:5432 \
+            -e POSTGRES_DB=qa_enteng_qc -e POSTGRES_HOST_AUTH_METHOD=trust postgres:17
+          trap 'docker stop qc-postgres >/dev/null' EXIT
+          for attempt in $(seq 1 30); do
+            pg_isready -h 127.0.0.1 -p 54329 -U postgres -d qa_enteng_qc && break
+            sleep 1
+          done
+          python3 ops/enteng-uji/klaim-laundry-qc/uji_perebutan.py
