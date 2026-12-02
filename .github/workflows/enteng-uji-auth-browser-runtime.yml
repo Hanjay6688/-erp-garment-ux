@@ -1,0 +1,36 @@
+name: Enteng Uji Auth Browser Runtime
+on:
+  push:
+    branches:
+      - uji/storage-runtime-20261202
+    paths:
+      - .github/workflows/enteng-uji-auth-browser-runtime.yml
+permissions: {}
+jobs:
+  package-runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Fetch the official runtimes used by the ERP rehearsal
+        shell: bash
+        run: |
+          set -euo pipefail
+          local_art="$RUNNER_TEMP/enteng-auth-runtime"
+          mkdir -p "$local_art"
+          cd "$local_art"
+          curl --fail --retry 2 --silent --show-error --location -o auth.tar.xz             'https://github.com/supabase/auth/releases/download/v2.199.0/auth-v2.199.0-amd64.tar.xz'
+          curl --fail --retry 2 --silent --show-error --location -o postgrest.tar.xz             'https://github.com/PostgREST/postgrest/releases/download/v14.0/postgrest-v14.0-linux-static-x86-64.tar.xz'
+          printf '%s  %s\n'             056ed85d91c2077746fbf639e19ffdd557460c561139dada217f9560606d6852 auth.tar.xz             603fc46b04b985ff7759490dca4e9cdaa7174ae7fb742488bcb11e1387e55ff2 postgrest.tar.xz             | sha256sum -c -
+          curl --fail --retry 2 --silent --show-error --location             'https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions-with-downloads.json'             -o chrome-receipt.json
+          url="$(jq -er '.channels.Stable.downloads["chrome-headless-shell"][] | select(.platform=="linux64") | .url' chrome-receipt.json)"
+          [[ "$url" =~ ^https://storage.googleapis.com/chrome-for-testing-public/[0-9.]+/linux64/chrome-headless-shell-linux64\.zip$ ]]
+          curl --fail --retry 2 --silent --show-error --location -o chrome-headless.zip "$url"
+          sha256sum auth.tar.xz postgrest.tar.xz chrome-headless.zip chrome-receipt.json > SHA256SUMS
+      - name: Keep the public runtimes for the isolated login rehearsal
+        uses: actions/upload-artifact@v4
+        with:
+          name: enteng-uji-auth-browser-runtime
+          path: ${{ runner.temp }}/enteng-auth-runtime/
+          retention-days: 1
+          if-no-files-found: error
+          compression-level: 0
